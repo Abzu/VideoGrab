@@ -1,17 +1,24 @@
 import json
+import os
 import re
 import time
 from urllib.parse import urljoin, urlparse
 from playwright.sync_api import sync_playwright
 
 BASE_URL = "https://speedporn.net"
-START_PAGES = 30
+START_PAGES = 10
 OUTPUT_FILE = "videos.json"
 
-# Standard selectors (kept first)
 CARD_SELECTOR = "article, .video-block, .thumb-block, .loop-video, .video-item, .post"
 DURATION_SELECTOR = ".duration, .time, .video-duration, .length, span[class*='dur']"
 TAG_SELECTOR = "a[rel='tag'], .tags a, .video-tags a, a[href*='/tag/'], a[href*='/genres/']"
+STUDIO_SELECTOR = "a[href*='/studio/'], a[href*='/studios/'], .video-studio a, .studio a"
+ACTOR_SELECTOR = (
+    "a[href*='/actor/'], a[href*='/actors/'], "
+    "a[href*='/pornstar/'], a[href*='/pornstars/'], "
+    "a[href*='/model/'], a[href*='/models/'], "
+    "a[href*='/cast/'], .actors a, .video-actors a, .pornstars a"
+)
 
 
 def parse_duration_to_seconds(text: str) -> int:
@@ -28,7 +35,6 @@ def parse_duration_to_seconds(text: str) -> int:
 
 
 def looks_like_video_url(href: str, base_netloc: str) -> bool:
-    """Fallback heuristic if standard card selectors find nothing."""
     if not href:
         return False
     parsed = urlparse(urljoin(BASE_URL, href))
@@ -38,6 +44,7 @@ def looks_like_video_url(href: str, base_netloc: str) -> bool:
     ignore = (
         "/page/", "/tag/", "/tags/", "/category/", "/categories/",
         "/genres/", "/actor/", "/actors/", "/studio/", "/studios/",
+        "/pornstar/", "/pornstars/", "/model/", "/models/",
         "/wp-", "/login", "/register", "/search", "/about", "/contact",
         "/dmca", "/privacy", "/terms", "/feed",
     )
@@ -46,9 +53,28 @@ def looks_like_video_url(href: str, base_netloc: str) -> bool:
     return len(path.strip("/")) > 5
 
 
+def load_existing(path: str) -> dict:
+    """Loads existing videos.json keyed by URL so we can skip already-complete items."""
+    if not os.path.exists(path):
+        print(f"No existing {path} found. Starting fresh.")
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            items = json.load(f)
+        if not isinstance(items, list):
+            return {}
+        existing = {item["url"]: item for item in items if isinstance(item, dict) and item.get("url")}
+        print(f"Loaded {len(existing)} existing videos from {path}.")
+        return existing
+    except Exception as e:
+        print(f"Could not read existing {path} ({e}). Starting fresh.")
+        return {}
+
+
 def scrape():
-    videos = {}
+    videos = load_existing(OUTPUT_FILE)
     base_netloc = urlparse(BASE_URL).netloc
+    new_urls = []
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -63,23 +89,19 @@ def scrape():
             print(f"\n--- Scanning page {page_num}: {url} ---")
             try:
                 resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                time.sleep(2.5)
+                time.sleep(2.0)
                 status = resp.status if resp else "None"
                 title = page.title()
-                html_len = len(page.content())
-                print(f"HTTP Status: {status} | Title: {title!r} | HTML length: {html_len}")
+                print(f"HTTP Status: {status} | Title: {title!r}")
 
-                # Check for common bot/challenge pages
                 if any(k in title.lower() for k in ("just a moment", "attention required", "cloudflare", "access denied", "forbidden")):
-                    print("BLOCKED: Site returned a bot-protection / challenge page to GitHub's IP.")
+                    print("BLOCKED: Site returned a bot-protection / challenge page.")
                     break
             except Exception as e:
                 print(f"Failed to load {url}: {e}")
                 continue
 
             cards = page.locator(CARD_SELECTOR).all()
-            print(f"Cards matched by CARD_SELECTOR: {len(cards)}")
-
             if cards:
                 for card in cards:
                     link_el = card.locator("a").first
@@ -91,6 +113,7 @@ def scrape():
                     full_url = urljoin(BASE_URL, href)
                     if full_url in videos:
                         continue
+
                     vid_title = (
                         link_el.get_attribute("title")
                         or link_el.inner_text().strip()
@@ -104,21 +127,20 @@ def scrape():
                     dur_el = card.locator(DURATION_SELECTOR).first
                     if dur_el.count():
                         dur_text = dur_el.inner_text().strip()
+
                     videos[full_url] = {
                         "title": vid_title,
                         "url": full_url,
                         "thumbnail": thumb,
                         "duration_text": dur_text,
                         "duration_sec": parse_duration_to_seconds(dur_text),
+                        "studio": "",
+                        "actors": [],
                         "tags": [],
                     }
+                    new_urls.append(full_url)
             else:
-                # Diagnostic fallback: scan all anchors with images inside
-                print("No cards matched standard selectors. Trying fallback link scan...")
                 anchors = page.locator("a:has(img)").all()
-                print(f"Found {len(anchors)} image links on page.")
-                for a in anchors[:5]:
-                    print(f"  Sample href: {a.get_attribute('href')} | title: {a.get_attribute('title')!r}")
                 for a in anchors:
                     href = a.get_attribute("href")
                     if not looks_like_video_url(href, base_netloc):
@@ -126,6 +148,7 @@ def scrape():
                     full_url = urljoin(BASE_URL, href)
                     if full_url in videos:
                         continue
+
                     img = a.locator("img").first
                     vid_title = (
                         a.get_attribute("title")
@@ -140,20 +163,41 @@ def scrape():
                         "thumbnail": thumb,
                         "duration_text": "",
                         "duration_sec": 0,
+                        "studio": "",
+                        "actors": [],
                         "tags": [],
                     }
+                    new_urls.append(full_url)
 
-        print(f"\nTotal unique videos collected: {len(videos)}")
+        # Queue new videos PLUS any previously saved videos missing tags, studio, or actors
+        to_fetch = list(new_urls)
+        for u, v in videos.items():
+            if u not in to_fetch and (
+                not v.get("tags")
+                or "studio" not in v
+                or "actors" not in v
+            ):
+                to_fetch.append(u)
 
-        # Visit each video page for tags + duration
-        for idx, (vid_url, data) in enumerate(videos.items(), 1):
+        print(f"\nNew videos found: {len(new_urls)} | Total pages to fetch details for: {len(to_fetch)}")
+
+        for idx, vid_url in enumerate(to_fetch, 1):
+            data = videos[vid_url]
             try:
                 page.goto(vid_url, wait_until="domcontentloaded", timeout=20000)
+
                 tag_els = page.locator(TAG_SELECTOR).all()
                 tags = sorted(list({el.inner_text().strip().lower() for el in tag_els if el.inner_text().strip()}))
                 data["tags"] = tags
 
-                if data["duration_sec"] == 0:
+                studio_el = page.locator(STUDIO_SELECTOR).first
+                data["studio"] = studio_el.inner_text().strip() if studio_el.count() else ""
+
+                actor_els = page.locator(ACTOR_SELECTOR).all()
+                actors = sorted(list({el.inner_text().strip() for el in actor_els if el.inner_text().strip()}))
+                data["actors"] = actors
+
+                if data.get("duration_sec", 0) == 0:
                     ld_scripts = page.locator("script[type='application/ld+json']").all()
                     for s in ld_scripts:
                         try:
@@ -167,16 +211,19 @@ def scrape():
                         except Exception:
                             pass
 
-                print(f"  [{idx}/{len(videos)}] {data['title'][:45]} — {len(tags)} tags | {data['duration_text']}")
-                time.sleep(0.5)
+                print(
+                    f"  [{idx}/{len(to_fetch)}] {data['title'][:36]} — "
+                    f"{len(tags)} tags | {len(actors)} actors | {data['studio'] or 'No studio'}"
+                )
+                time.sleep(0.4)
             except Exception as e:
-                print(f"  [{idx}/{len(videos)}] Error on {vid_url}: {e}")
+                print(f"  [{idx}/{len(to_fetch)}] Error on {vid_url}: {e}")
 
         browser.close()
 
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         json.dump(list(videos.values()), f, indent=2)
-    print(f"Saved {len(videos)} videos to {OUTPUT_FILE}")
+    print(f"\nSaved {len(videos)} total videos to {OUTPUT_FILE}")
 
 
 if __name__ == "__main__":
