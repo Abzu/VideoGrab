@@ -9,7 +9,7 @@ BASE_URL = "https://speedporn.net"
 START_PAGES = 30
 OUTPUT_FILE = "videos.json"
 SAVE_EVERY = 15  # Checkpoint videos.json every N videos
-MAX_PER_RUN = 100  # Cap individual video pages fetched per run
+MAX_PER_RUN = 300  # Cap individual video pages fetched per run
 
 CARD_SELECTOR = "article, .video-block, .thumb-block, .loop-video, .video-item, .post"
 DURATION_SELECTOR = ".duration, .time, .video-duration, .length, span[class*='dur']"
