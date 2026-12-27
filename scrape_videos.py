@@ -6,10 +6,11 @@ from urllib.parse import urljoin, urlparse
 from playwright.sync_api import sync_playwright
 
 BASE_URL = "https://speedporn.net"
-START_PAGES = 150
+START_PAGE = 1     # First listing page to scan (inclusive)
+END_PAGE = 30      # Last listing page to scan (inclusive)
 OUTPUT_FILE = "videos.json"
-SAVE_EVERY = 15  # Checkpoint videos.json every N videos
-MAX_PER_RUN = 3000  # Cap individual video pages fetched per run
+SAVE_EVERY = 15    # Checkpoint videos.json every N videos
+MAX_PER_RUN = 100  # Cap individual video pages fetched per run
 
 CARD_SELECTOR = "article, .video-block, .thumb-block, .loop-video, .video-item, .post"
 DURATION_SELECTOR = ".duration, .time, .video-duration, .length, span[class*='dur']"
@@ -67,6 +68,9 @@ def save_progress(videos: dict):
 
 
 def scrape():
+    if START_PAGE < 1 or END_PAGE < START_PAGE:
+        raise ValueError(f"Invalid page range: START_PAGE={START_PAGE}, END_PAGE={END_PAGE}")
+
     videos = load_existing(OUTPUT_FILE)
     base_netloc = urlparse(BASE_URL).netloc
     new_urls = []
@@ -90,10 +94,11 @@ def scrape():
 
         page.route("**/*", route_handler)
 
-        # Step 1: Collect video links from listing pages
-        for page_num in range(1, START_PAGES + 1):
+        # Step 1: Collect video links from the defined listing page range
+        print(f"Scanning listing pages {START_PAGE} through {END_PAGE}...")
+        for page_num in range(START_PAGE, END_PAGE + 1):
             url = BASE_URL if page_num == 1 else f"{BASE_URL}/page/{page_num}/"
-            print(f"\n--- Scanning page {page_num}: {url} ---")
+            print(f"\n--- Scanning page {page_num} ({START_PAGE}–{END_PAGE}): {url} ---")
             try:
                 resp = page.goto(url, wait_until="domcontentloaded", timeout=20000)
                 time.sleep(1.0)
@@ -179,7 +184,6 @@ def scrape():
             try:
                 page.goto(vid_url, wait_until="domcontentloaded", timeout=15000)
 
-                # Fix bad titles like '202619:00' using the page's <h1>
                 if looks_like_bad_title(data.get("title", "")):
                     h1 = page.locator("h1").first
                     if h1.count():
