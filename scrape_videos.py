@@ -5,7 +5,7 @@ from urllib.parse import urljoin, urlparse
 from playwright.sync_api import sync_playwright
 
 BASE_URL = "https://speedporn.net"
-START_PAGES = 2
+START_PAGES = 30
 OUTPUT_FILE = "videos.json"
 
 # Standard selectors (kept first)
