@@ -9,6 +9,7 @@ BASE_URL = "https://speedporn.net"
 START_PAGES = 30
 OUTPUT_FILE = "videos.json"
 SAVE_EVERY = 15  # Checkpoint videos.json every N videos
+MAX_PER_RUN = 100  # Cap individual video pages fetched per run
 
 CARD_SELECTOR = "article, .video-block, .thumb-block, .loop-video, .video-item, .post"
 DURATION_SELECTOR = ".duration, .time, .video-duration, .length, span[class*='dur']"
@@ -162,7 +163,15 @@ def scrape():
             ):
                 to_fetch.append(u)
 
-        print(f"\nNew videos found: {len(new_urls)} | Total pages to fetch details for: {len(to_fetch)}")
+        total_pending = len(to_fetch)
+        to_fetch = to_fetch[:MAX_PER_RUN]
+        remaining = max(0, total_pending - len(to_fetch))
+
+        print(
+            f"\nNew videos found: {len(new_urls)} | "
+            f"Pending details: {total_pending} | "
+            f"Fetching this run: {len(to_fetch)} ({remaining} left for next run)"
+        )
 
         consecutive_errors = 0
         for idx, vid_url in enumerate(to_fetch, 1):
@@ -170,7 +179,7 @@ def scrape():
             try:
                 page.goto(vid_url, wait_until="domcontentloaded", timeout=15000)
 
-                # Fix bad titles like '202619:00' using the page's <h1> or <title>
+                # Fix bad titles like '202619:00' using the page's <h1>
                 if looks_like_bad_title(data.get("title", "")):
                     h1 = page.locator("h1").first
                     if h1.count():
@@ -208,14 +217,13 @@ def scrape():
                     f"  [{idx}/{len(to_fetch)}] {data['title'][:36]} — "
                     f"{len(tags)} tags | {len(actors)} actors | {data['studio'] or 'No studio'}"
                 )
-                time.sleep(0.75)  # Slightly gentler pace to avoid throttling
+                time.sleep(0.75)
             except Exception as e:
                 consecutive_errors += 1
                 print(f"  [{idx}/{len(to_fetch)}] Error on {vid_url}: {e}")
                 time.sleep(2.0)
-                # If the site is temporarily throttling, pause longer before continuing
                 if consecutive_errors >= 5:
-                    print("  Multiple timeouts in a row — pausing 15s and resetting page...")
+                    print("  Multiple timeouts in a row — pausing 15s and saving progress...")
                     save_progress(videos)
                     time.sleep(15)
                     consecutive_errors = 0
@@ -226,7 +234,7 @@ def scrape():
         browser.close()
 
     save_progress(videos)
-    print(f"\nSaved {len(videos)} total videos to {OUTPUT_FILE}")
+    print(f"\nSaved {len(videos)} total videos to {OUTPUT_FILE} ({remaining} still pending).")
 
 
 if __name__ == "__main__":
