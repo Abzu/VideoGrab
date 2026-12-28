@@ -7,10 +7,10 @@ from playwright.sync_api import sync_playwright
 
 BASE_URL = "https://speedporn.net/category/gay-porn-movies/"
 START_PAGE = 1     # First listing page to scan (inclusive)
-END_PAGE = 150      # Last listing page to scan (inclusive)
+END_PAGE = 58      # Last listing page to scan (inclusive)
 OUTPUT_FILE = "videos.json"
 SAVE_EVERY = 15    # Checkpoint videos.json every N videos
-MAX_PER_RUN = 100  # Cap individual video pages fetched per run
+MAX_PER_RUN = 1000  # Cap individual video pages fetched per run
 
 CARD_SELECTOR = "article, .video-block, .thumb-block, .loop-video, .video-item, .post"
 DURATION_SELECTOR = ".duration, .time, .video-duration, .length, span[class*='dur']"
