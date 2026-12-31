@@ -6,8 +6,8 @@ from urllib.parse import urljoin, urlparse
 from playwright.sync_api import sync_playwright
 
 BASE_URL = "https://speedporn.net"
-START_PAGE = 1201     # First listing page to scan (inclusive)
-END_PAGE = 1400     # Last listing page to scan (inclusive)
+START_PAGE = 1401     # First listing page to scan (inclusive)
+END_PAGE = 1600     # Last listing page to scan (inclusive)
 OUTPUT_FILE = "videos.json"
 SAVE_EVERY = 15    # Checkpoint videos.json every N videos
 MAX_PER_RUN = 10000  # Cap individual video pages fetched per run
